@@ -1,0 +1,16 @@
+# Secrets & Environment files (NEVER commit)
+.env
+.env.*
+**/.env
+**/.env.*
+**/env.agy*
+*.key
+*.pem
+
+# Python / Node / Runtime data
+**/__pycache__/
+*.pyc
+node_modules/
+dist/
+workspace/
+data/

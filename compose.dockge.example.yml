@@ -1,0 +1,36 @@
+# Dockge 배포용 표준 compose.yaml (SSH 파일 복사 불필요, Watchtower 자동 업데이트 지원)
+services:
+  agy:
+    image: ghcr.io/rostorq/agy-agent:latest
+    container_name: agy-agent
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    shm_size: 1gb
+    mem_limit: 4g
+    cpus: 2
+    ports:
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7681:7681"
+      - "8787:8787"
+    environment:
+      - KEYRING_PASSWORD=${KEYRING_PASSWORD:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - WEB_TERMINAL_PIN=${WEB_TERMINAL_PIN:-}
+      - TZ=Asia/Seoul
+      # Agy Hub 워커 설정 (Dockge .env 탭 또는 여기에 직접 입력)
+      - AGY_HUB_URL=${AGY_HUB_URL:-}
+      - AGY_WORKER_TOKEN=${AGY_WORKER_TOKEN:-}
+      - AGY_WORKER_ID=${AGY_WORKER_ID:-agy-1}
+      - AGY_WORKER_NAME=${AGY_WORKER_NAME:-agy-1}
+    volumes:
+      - ./workspace:/workspace
+      - ./data/gemini:/home/node/.gemini
+      - ./data/config:/home/node/.config
+      - ./data/keyrings:/home/node/.local/share/keyrings
+    networks:
+      - default
+      - proxy_net
+
+networks:
+  proxy_net:
+    external: true

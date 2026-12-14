@@ -1,0 +1,28 @@
+services:
+  agy:
+    build: .
+    image: agy-agent:10 # Dockerfile/entrypoint.sh/pin-gateway.js를 고치면 숫자를 올려야 Dockge가 새로 빌드한다
+    container_name: agy-agent
+    restart: unless-stopped
+    shm_size: 1gb # Chromium 크래시 방지
+    mem_limit: 4g # NAS 전체 자원을 Chromium/agy가 과점하지 않도록 제한 (환경에 맞게 조정)
+    cpus: 2
+    ports:
+      # 웹 터미널: http://NAS주소:7681 (4자리 숫자 PIN + 세션 쿠키 인증. HTTP 평문 구간이므로 사내망에서만 사용, 인터넷 노출 금지)
+      # 기본은 사내망 전체에 열림(0.0.0.0). 외부 접속용 리버스 프록시를 쓸 때는 .env의
+      # WEB_TERMINAL_BIND=127.0.0.1 로 바꿔 루프백에만 바인딩한다.
+      - ${WEB_TERMINAL_BIND:-0.0.0.0}:7681:7681
+      - 8787:8787
+    env_file:
+      - ./worker/.env.agy3 # Agy Hub 워커 설정 (없으면 required: false 옵션 사용 가능)
+    environment:
+      - KEYRING_PASSWORD=${KEYRING_PASSWORD:-} # 계정 로그인 토큰 키링 비밀번호
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-} # 선택: API 키 방식
+      - WEB_TERMINAL_PIN=${WEB_TERMINAL_PIN:-} # 4자리 숫자 PIN (비우면 웹 터미널 꺼짐)
+      - TZ=Asia/Seoul
+    volumes:
+      - ./worker/agy_bridge.py:/opt/agy_bridge.py:ro # 브릿지 스크립트
+      - ./workspace:/workspace # 결과 파일, 스크린샷
+      - ./data/gemini:/home/node/.gemini # 설정/대화 기록
+      - ./data/config:/home/node/.config # 앱 설정
+      - ./data/keyrings:/home/node/.local/share/keyrings # 로그인 토큰(키링)
