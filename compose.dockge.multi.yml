@@ -1,11 +1,11 @@
-# Dockge 단일 스택 완전통합 compose.yaml (Agy Hub + agy-1/2/3, OCI 2CPU / 16GB RAM 기준)
-# - 완전통합(레벨 2): agy-hub가 agy_bridge.py 폴링 없이 내부 네트워크(:8790)로 agy-1/2/3에 직접 연결 + SSE 실시간 스트리밍
+# Dockge 단일 스택 완전통합 compose.yaml (AI Hub + agy-1/2/3, OCI 2CPU / 16GB RAM 기준)
+# - 완전통합(레벨 2): aihub가 agy_bridge.py 폴링 없이 내부 네트워크(:8790)로 agy-1/2/3에 직접 연결 + SSE 실시간 스트리밍
 # - Peer MCP 자율 협업: 에이전트끼리도 peers MCP(peer_list, peer_ask(peer="auto"), peer_broadcast 등)로 직접 분업
 # - 전역변수 공유: Dockge .env 탭(./.env)과 선택적 ./workspace/.env의 모든 변수가 모든 컨테이너에 자동 주입됨
-# - 결과물 공유: ./workspace:/workspace 를 agy-hub + agy-1/2/3 가 모두 공유 (업/다운로드 복사 불필요)
+# - 결과물 공유: ./workspace:/workspace 를 aihub + agy-1/2/3 가 모두 공유 (업/다운로드 복사 불필요)
 # - OAuth 계정 격리: ./data/agy1, ./data/agy2, ./data/agy3 로 로그인 토큰·키링·세션 완전 분리
 # - 접속 방식 (proxy_net 미사용, 호스트 7400번대 포트 바인딩):
-#   - Agy Hub:  ${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7400} -> 8000
+#   - AI Hub:   ${AIHUB_BIND:-127.0.0.1}:${AIHUB_PORT:-7400} -> 8000
 #   - agy-1:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7401 -> 7681 (대시보드: ${DASHBOARD_BIND:-127.0.0.1}:7487 -> 8787)
 #   - agy-2:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7402 -> 7681
 #   - agy-3:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7403 -> 7681
@@ -27,20 +27,21 @@ x-agy-common: &agy-common
     - default
 
 services:
-  agy-hub:
-    image: ${AGY_HUB_IMAGE:-ghcr.io/rostorq/agy-hub:latest}
-    container_name: agy-hub
+  aihub:
+    image: ${AIHUB_IMAGE:-ghcr.io/rostorq/agy-hub:latest}
+    container_name: aihub
     restart: unless-stopped
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
-    mem_limit: ${AGY_HUB_MEM_LIMIT:-512m}
+    mem_limit: ${AIHUB_MEM_LIMIT:-512m}
     ports:
-      - "${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7400}:8000"
+      - "${AIHUB_BIND:-127.0.0.1}:${AIHUB_PORT:-7400}:8000"
     env_file:
       - path: ./.env
         required: false
     environment:
       - TZ=${TZ:-Asia/Seoul}
+      - APP_NAME=${APP_NAME:-AI Hub}
       - DATABASE_PATH=/data/app.db
       - APP_STATIC_DIR=/app/static
       - WORKSPACE_WORK_DIR=/workspace/_work
@@ -49,7 +50,7 @@ services:
       - PEER_TOKEN=${PEER_TOKEN:-}
       - PEER_PORT=${PEER_PORT:-8790}
     volumes:
-      - ./data/agy-hub:/data
+      - ./data/aihub:/data
       - ./workspace:/workspace
     networks:
       - default
