@@ -166,6 +166,51 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'automation_list',
+    description: 'AI Hub 자동화 대시보드에 등록된 예약/반복 자동화 작업 목록을 조회합니다.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'automation_create',
+    description: '새 자동화(반복·예약) 작업을 생성해 AI Hub 자동화 대시보드에 등록합니다.',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'prompt'],
+      properties: {
+        name: { type: 'string', description: '자동화 작업 이름' },
+        description: { type: 'string', description: '자동화 설명' },
+        prompt: { type: 'string', description: '실행할 작업 지시 내용' },
+        target_agent: { type: 'string', default: 'any', description: '실행 대상 (any, agy-1~3, 또는 오피스 에이전트 ID)' },
+        schedule_type: { type: 'string', enum: ['interval', 'daily', 'weekly', 'once'], default: 'daily' },
+        schedule_expr: { type: 'string', default: '09:00', description: 'interval: 30m/2h, daily: 09:00, weekly: mon,wed,fri:09:00, once: ISO시각' },
+        enabled: { type: 'boolean', default: true },
+      },
+    },
+  },
+  {
+    name: 'automation_toggle',
+    description: 'AI Hub 자동화 작업을 켜거나(enabled=true) 끕니다(enabled=false).',
+    inputSchema: {
+      type: 'object',
+      required: ['automation_id', 'enabled'],
+      properties: {
+        automation_id: { type: 'string' },
+        enabled: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'automation_run',
+    description: 'AI Hub 자동화 작업을 즉시 1회 수동 실행합니다.',
+    inputSchema: {
+      type: 'object',
+      required: ['automation_id'],
+      properties: {
+        automation_id: { type: 'string' },
+      },
+    },
+  },
 ];
 
 async function handleToolCall(name, args = {}) {
@@ -217,6 +262,25 @@ async function handleToolCall(name, args = {}) {
         acceptance_criteria: String(args.acceptance_criteria || ''),
         require_approval: Boolean(args.require_approval),
       });
+    case 'automation_list':
+      return await requestJson('GET', '/api/automations');
+    case 'automation_create':
+      return await requestJson('POST', '/api/automations', {
+        name: String(args.name || ''),
+        description: String(args.description || ''),
+        prompt: String(args.prompt || ''),
+        target_agent: String(args.target_agent || 'any'),
+        schedule_type: String(args.schedule_type || 'daily'),
+        schedule_expr: String(args.schedule_expr || '09:00'),
+        enabled: args.enabled !== false,
+        created_by: SELF_ID,
+      });
+    case 'automation_toggle':
+      return await requestJson('PATCH', `/api/automations/${encodeURIComponent(String(args.automation_id || ''))}`, {
+        enabled: Boolean(args.enabled),
+      });
+    case 'automation_run':
+      return await requestJson('POST', `/api/automations/${encodeURIComponent(String(args.automation_id || ''))}/run`, {});
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
