@@ -4,11 +4,11 @@
 # - 전역변수 공유: Dockge .env 탭(./.env)과 선택적 ./workspace/.env의 모든 변수가 모든 컨테이너에 자동 주입됨
 # - 결과물 공유: ./workspace:/workspace 를 agy-hub + agy-1/2/3 가 모두 공유 (업/다운로드 복사 불필요)
 # - OAuth 계정 격리: ./data/agy1, ./data/agy2, ./data/agy3 로 로그인 토큰·키링·세션 완전 분리
-# - 리버스 프록시(proxy_net) 업스트림:
-#   - Agy Hub:  http://agy-hub:8000  (루프백: ${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7680})
-#   - agy-1:    http://agy-1:7681    (루프백: ${WEB_TERMINAL_BIND:-127.0.0.1}:7681 / 대시보드: agy-1:8787)
-#   - agy-2:    http://agy-2:7681    (루프백: ${WEB_TERMINAL_BIND:-127.0.0.1}:7682)
-#   - agy-3:    http://agy-3:7681    (루프백: ${WEB_TERMINAL_BIND:-127.0.0.1}:7683)
+# - 접속 방식 (proxy_net 미사용, 호스트 포트 바인딩):
+#   - Agy Hub:  ${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7680} -> 8000
+#   - agy-1:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7681 -> 7681 (대시보드: ${DASHBOARD_BIND:-127.0.0.1}:8787 -> 8787)
+#   - agy-2:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7682 -> 7681
+#   - agy-3:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7683 -> 7681
 
 x-agy-common: &agy-common
   image: ghcr.io/rostorq/agy-agent:latest
@@ -25,7 +25,6 @@ x-agy-common: &agy-common
       required: false
   networks:
     - default
-    - proxy_net
 
 services:
   agy-hub:
@@ -123,7 +122,3 @@ services:
       - ./data/agy3/gemini:/home/node/.gemini
       - ./data/agy3/config:/home/node/.config
       - ./data/agy3/keyrings:/home/node/.local/share/keyrings
-
-networks:
-  proxy_net:
-    external: true
