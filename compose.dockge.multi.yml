@@ -4,11 +4,11 @@
 # - 전역변수 공유: Dockge .env 탭(./.env)과 선택적 ./workspace/.env의 모든 변수가 모든 컨테이너에 자동 주입됨
 # - 결과물 공유: ./workspace:/workspace 를 agy-hub + agy-1/2/3 가 모두 공유 (업/다운로드 복사 불필요)
 # - OAuth 계정 격리: ./data/agy1, ./data/agy2, ./data/agy3 로 로그인 토큰·키링·세션 완전 분리
-# - 접속 방식 (proxy_net 미사용, 호스트 포트 바인딩):
-#   - Agy Hub:  ${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7680} -> 8000
-#   - agy-1:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7681 -> 7681 (대시보드: ${DASHBOARD_BIND:-127.0.0.1}:8787 -> 8787)
-#   - agy-2:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7682 -> 7681
-#   - agy-3:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7683 -> 7681
+# - 접속 방식 (proxy_net 미사용, 호스트 7400번대 포트 바인딩):
+#   - Agy Hub:  ${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7400} -> 8000
+#   - agy-1:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7401 -> 7681 (대시보드: ${DASHBOARD_BIND:-127.0.0.1}:7487 -> 8787)
+#   - agy-2:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7402 -> 7681
+#   - agy-3:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7403 -> 7681
 
 x-agy-common: &agy-common
   image: ghcr.io/rostorq/agy-agent:latest
@@ -35,7 +35,7 @@ services:
       - "com.centurylinklabs.watchtower.enable=true"
     mem_limit: ${AGY_HUB_MEM_LIMIT:-512m}
     ports:
-      - "${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7680}:8000"
+      - "${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7400}:8000"
     env_file:
       - path: ./.env
         required: false
@@ -59,8 +59,8 @@ services:
     <<: *agy-common
     container_name: agy-1
     ports:
-      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7681:7681"
-      - "${DASHBOARD_BIND:-127.0.0.1}:8787:8787"
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7401:7681"
+      - "${DASHBOARD_BIND:-127.0.0.1}:7487:8787"
     environment:
       - TZ=${TZ:-Asia/Seoul}
       - PEER_SELF_ID=${AGY_1_WORKER_ID:-agy-1}
@@ -83,7 +83,7 @@ services:
     <<: *agy-common
     container_name: agy-2
     ports:
-      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7682:7681"
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7402:7681"
     environment:
       - TZ=${TZ:-Asia/Seoul}
       - PEER_SELF_ID=${AGY_2_WORKER_ID:-agy-2}
@@ -105,7 +105,7 @@ services:
     <<: *agy-common
     container_name: agy-3
     ports:
-      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7683:7681"
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7403:7681"
     environment:
       - TZ=${TZ:-Asia/Seoul}
       - PEER_SELF_ID=${AGY_3_WORKER_ID:-agy-3}
