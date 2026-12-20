@@ -70,8 +70,16 @@ const MIME_BY_EXT = {
 /** @type {Map<string, any>} */
 const tasks = new Map();
 let detectedCliFlags = null;
+const USAGE_CACHE_TTL_MS = Math.max(30_000, Number(process.env.PEER_USAGE_TTL_MS || 300_000));
+const MODELS_CACHE_TTL_MS = Math.max(60_000, Number(process.env.PEER_MODELS_TTL_MS || 3_600_000));
+const ERROR_BACKOFF_MS = Math.max(15_000, Number(process.env.PEER_ERROR_BACKOFF_MS || 90_000));
+const LITE_CLI_ENABLED = process.env.PEER_LITE_CLI !== '0';
+const LITE_CLI_HOME = '/tmp/agy-cli-lite-home';
 let usageCache = { ts: 0, text: '', quota: [], error: '' };
 let modelsCache = { ts: 0, models: [], error: '' };
+let usageInFlight = null;
+let modelsInFlight = null;
+let liteHomeReady = false;
 
 function log(msg) {
   const ts = new Date().toISOString();
@@ -311,36 +319,189 @@ function parseUsageOutput(raw) {
   return ordered;
 }
 
-function getUsage(fresh) {
-  const now = Date.now();
-  if (!fresh && now - usageCache.ts < 15000 && (usageCache.text || usageCache.error)) {
-    return Promise.resolve({ cached: true, ...usageCache });
+function prepareLiteCliHome() {
+  if (!LITE_CLI_ENABLED || process.platform === 'win32') return null;
+  const realHome = process.env.HOME || '/root';
+  try {
+    if (liteHomeReady && fs.existsSync(path.join(LITE_CLI_HOME, '.gemini', 'antigravity-cli', 'mcp_config.json'))) {
+      return LITE_CLI_HOME;
+    }
+    fs.mkdirSync(LITE_CLI_HOME, { recursive: true });
+    // Symlink all top-level HOME entries except .gemini so keyring/XDG/config remain intact
+    for (const entry of fs.readdirSync(realHome)) {
+      if (entry === '.gemini') continue;
+      const dst = path.join(LITE_CLI_HOME, entry);
+      if (!fs.existsSync(dst)) {
+        try {
+          fs.symlinkSync(path.join(realHome, entry), dst);
+        } catch {
+          // ignore race/permission errors
+        }
+      }
+    }
+    // Mirror .gemini subdirs, symlinking all auth/settings files EXCEPT mcp_config.json (empty -> 0 MCP spawns!)
+    const realGemini = path.join(realHome, '.gemini');
+    const liteGemini = path.join(LITE_CLI_HOME, '.gemini');
+    fs.mkdirSync(liteGemini, { recursive: true });
+    if (fs.existsSync(realGemini)) {
+      for (const entry of fs.readdirSync(realGemini, { withFileTypes: true })) {
+        const srcPath = path.join(realGemini, entry.name);
+        const dstPath = path.join(liteGemini, entry.name);
+        if (entry.name === 'mcp_config.json') continue;
+        if (entry.isDirectory() && (entry.name === 'antigravity-cli' || entry.name === 'config')) {
+          fs.mkdirSync(dstPath, { recursive: true });
+          for (const sub of fs.readdirSync(srcPath)) {
+            if (sub === 'mcp_config.json') continue;
+            const subDst = path.join(dstPath, sub);
+            if (!fs.existsSync(subDst)) {
+              try {
+                fs.symlinkSync(path.join(srcPath, sub), subDst);
+              } catch {
+                // ignore
+              }
+            }
+          }
+          fs.writeFileSync(path.join(dstPath, 'mcp_config.json'), '{"mcpServers":{}}\n', 'utf8');
+        } else if (!fs.existsSync(dstPath)) {
+          try {
+            fs.symlinkSync(srcPath, dstPath);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    // Ensure empty mcp_config.json in standard locations
+    for (const rel of ['mcp_config.json', path.join('antigravity-cli', 'mcp_config.json'), path.join('config', 'mcp_config.json')]) {
+      const p = path.join(liteGemini, rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, '{"mcpServers":{}}\n', 'utf8');
+    }
+    liteHomeReady = true;
+    return LITE_CLI_HOME;
+  } catch (err) {
+    log(`Lite CLI home setup failed, falling back to default HOME: ${err.message}`);
+    return null;
   }
+}
+
+function execAgyQuery(args, timeoutMs, useLiteHome = true) {
   return new Promise((resolve) => {
-    execFile(AGY_BIN, ['usage'], { cwd: AGY_WORKDIR, timeout: 10000 }, (err, stdout, stderr) => {
-      const raw = `${stdout || ''}\n${stderr || ''}`;
-      const text = stripAnsi(stdout || '');
-      const quota = parseUsageOutput(raw);
-      const errText = err && !text ? (stripAnsi(stderr) || err.message) : '';
-      usageCache = { ts: Date.now(), text, quota, error: errText };
-      resolve({ cached: false, ...usageCache });
+    const liteHome = useLiteHome ? prepareLiteCliHome() : null;
+    const env = liteHome ? { ...process.env, HOME: liteHome } : { ...process.env };
+    const cwd = liteHome ? '/tmp' : AGY_WORKDIR;
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timedOut = false;
+
+    const child = spawn(AGY_BIN, args, {
+      cwd,
+      env,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ err, stdout, stderr, timedOut, usedLiteHome: Boolean(liteHome) });
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        if (process.platform !== 'win32' && child.pid) {
+          process.kill(-child.pid, 'SIGKILL');
+        } else {
+          child.kill('SIGKILL');
+        }
+      } catch {
+        try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      }
+      finish(new Error(`Command timed out after ${timeoutMs}ms: ${AGY_BIN} ${args.join(' ')}`));
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    child.on('error', (err) => finish(err));
+    child.on('close', (code) => {
+      if (code === 0) finish(null);
+      else finish(new Error(stripAnsi(stderr) || `agy exited with code ${code}`));
     });
   });
 }
 
+function isAuthFallbackError(text) {
+  return /(not logged in|please sign in|login required|unauthenticated|no credentials)/i.test(text || '');
+}
+
+function getUsage(fresh) {
+  const now = Date.now();
+  if (!fresh && usageCache.ts > 0) {
+    const ttl = usageCache.error && !usageCache.quota.length ? ERROR_BACKOFF_MS : USAGE_CACHE_TTL_MS;
+    if (now - usageCache.ts < ttl) {
+      return Promise.resolve({ cached: true, ...usageCache });
+    }
+  }
+  if (usageInFlight) {
+    return usageInFlight;
+  }
+
+  usageInFlight = (async () => {
+    try {
+      let res = await execAgyQuery(['usage'], 15000, true);
+      if (res.usedLiteHome && res.err && isAuthFallbackError(`${res.stdout}\n${res.stderr}\n${res.err.message}`)) {
+        log('Lite HOME auth check failed for usage; retrying once with default HOME');
+        res = await execAgyQuery(['usage'], 15000, false);
+      }
+      const raw = `${res.stdout || ''}\n${res.stderr || ''}`;
+      const text = stripAnsi(res.stdout || '');
+      const quota = parseUsageOutput(raw);
+      const errText = res.err && !text ? (stripAnsi(res.stderr) || res.err.message) : '';
+      if (errText && usageCache.quota.length > 0) {
+        // Preserve last-known-good quota while applying negative-cache cooldown
+        usageCache = { ts: Date.now(), text: usageCache.text, quota: usageCache.quota, error: errText };
+      } else {
+        usageCache = { ts: Date.now(), text, quota, error: errText };
+      }
+      return { cached: false, ...usageCache };
+    } finally {
+      usageInFlight = null;
+    }
+  })();
+
+  return usageInFlight;
+}
+
 function getModels(fresh) {
   const now = Date.now();
-  if (!fresh && now - modelsCache.ts < 300000 && modelsCache.models.length > 0) {
-    return Promise.resolve({ cached: true, ...modelsCache });
+  if (!fresh && modelsCache.ts > 0) {
+    const ttl = modelsCache.models.length > 0 ? MODELS_CACHE_TTL_MS : ERROR_BACKOFF_MS;
+    if (now - modelsCache.ts < ttl) {
+      return Promise.resolve({ cached: true, ...modelsCache });
+    }
   }
-  return new Promise((resolve) => {
-    execFile(AGY_BIN, ['models'], { cwd: AGY_WORKDIR, timeout: 8000 }, (err, stdout, stderr) => {
-      if (err) {
-        const errText = stripAnsi(stderr) || err.message;
-        modelsCache = { ts: Date.now(), models: [], error: errText };
-        return resolve({ cached: false, ...modelsCache });
+  if (modelsInFlight) {
+    return modelsInFlight;
+  }
+
+  modelsInFlight = (async () => {
+    try {
+      let res = await execAgyQuery(['models'], 15000, true);
+      if (res.usedLiteHome && res.err && isAuthFallbackError(`${res.stdout}\n${res.stderr}\n${res.err.message}`)) {
+        log('Lite HOME auth check failed for models; retrying once with default HOME');
+        res = await execAgyQuery(['models'], 15000, false);
       }
-      const raw = stripAnsi(stdout);
+      if (res.err) {
+        const errText = stripAnsi(res.stderr) || res.err.message;
+        // Preserve last-known-good models and set timestamp for ERROR_BACKOFF_MS cooldown
+        modelsCache = { ts: Date.now(), models: modelsCache.models, error: errText };
+        return { cached: false, ...modelsCache };
+      }
+      const raw = stripAnsi(res.stdout);
       const out = [];
       if (raw.startsWith('[') || raw.startsWith('{')) {
         try {
@@ -366,10 +527,18 @@ function getModels(fresh) {
         }
       }
       const deduped = Array.from(new Set(out)).slice(0, 50);
-      modelsCache = { ts: Date.now(), models: deduped, error: '' };
-      resolve({ cached: false, ...modelsCache });
-    });
-  });
+      modelsCache = {
+        ts: Date.now(),
+        models: deduped.length > 0 ? deduped : modelsCache.models,
+        error: deduped.length > 0 ? '' : 'empty models output',
+      };
+      return { cached: false, ...modelsCache };
+    } finally {
+      modelsInFlight = null;
+    }
+  })();
+
+  return modelsInFlight;
 }
 
 function collectNewArtifacts(sinceMs) {
@@ -989,8 +1158,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/info') {
-      const fresh = urlObj.searchParams.get('fresh') === '1';
-      const [usage, models] = await Promise.all([getUsage(fresh), getModels(fresh)]);
+      const freshUsage = urlObj.searchParams.get('fresh') === '1';
+      const freshModels = urlObj.searchParams.get('models') === '1';
+      const [usage, models] = await Promise.all([getUsage(freshUsage), getModels(freshModels)]);
       const running = runningTaskCount();
       const hubBusy = isHubBridgeBusy();
       return sendJson(res, 200, {
