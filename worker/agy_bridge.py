@@ -39,12 +39,51 @@ WORK_DIR = (
     or "/workspace/_work"
 ).strip()
 UPLOAD_ARTIFACTS_ENV = os.environ.get("AGY_UPLOAD_ARTIFACTS", "auto").strip().lower()
+SCAN_WORKDIR_ARTIFACTS = os.environ.get("AGY_SCAN_WORKDIR_ARTIFACTS", "true").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+)
+AUTO_APPROVE = os.environ.get("AGY_AUTO_APPROVE", "false").strip().lower() in ("1", "true", "yes")
 POLL_INTERVAL = float(os.environ.get("AGY_POLL_INTERVAL", "2.5"))
 JOB_TIMEOUT = int(os.environ.get("AGY_JOB_TIMEOUT", "1800"))
 MAX_ARTIFACT_UPLOAD_BYTES = 25 * 1024 * 1024
+HUB_BUSY_FILE = Path("/tmp/agy-hub-busy.json")
 
 _stop_event = threading.Event()
 _detected_resume_flag: str | None = None
+_detected_approve_flag: str | None = None
+
+
+def _set_hub_busy(busy: bool) -> None:
+    try:
+        if busy:
+            HUB_BUSY_FILE.write_text(
+                json.dumps({"busy": True, "pid": os.getpid(), "updated_at": int(time.time() * 1000)}),
+                encoding="utf-8",
+            )
+        elif HUB_BUSY_FILE.exists():
+            HUB_BUSY_FILE.unlink()
+    except OSError:
+        pass
+
+
+def _get_approve_flag() -> str:
+    global _detected_approve_flag
+    if _detected_approve_flag is not None:
+        return _detected_approve_flag
+    flag = "--dangerously-skip-permissions"
+    try:
+        res = subprocess.run([AGY_BIN, "--help"], capture_output=True, text=True, timeout=5)
+        help_text = (res.stdout or "") + "\n" + (res.stderr or "")
+        for candidate in ("--dangerously-skip-permissions", "--yolo"):
+            if candidate in help_text:
+                flag = candidate
+                break
+    except Exception:
+        pass
+    _detected_approve_flag = flag
+    return flag
 
 
 def _get_resume_flag() -> str:
@@ -420,7 +459,7 @@ def _collect_new_artifacts(since_epoch: float) -> list[dict[str, str]]:
 
     # Also scan AGY_WORKDIR (shallow, depth <= 2) for newly created output files (e.g. .html, .md, .png, .pdf)
     workdir_base = Path(AGY_WORKDIR).resolve() if AGY_WORKDIR else None
-    if workdir_base and workdir_base.is_dir() and workdir_base != work_base:
+    if SCAN_WORKDIR_ARTIFACTS and workdir_base and workdir_base.is_dir() and workdir_base != work_base:
         for root_str, dirs, files in os.walk(workdir_base):
             root_path = Path(root_str)
             rel_parts = root_path.relative_to(workdir_base).parts
@@ -493,6 +532,8 @@ def _run_job(job: dict[str, Any]) -> None:
         cmd.extend([_get_resume_flag(), conv_id])
     if effective_model:
         cmd.extend(["--model", effective_model])
+    if AUTO_APPROVE:
+        cmd.append(_get_approve_flag())
     cmd.extend(["--output-format", "stream-json", "-p", full_prompt])
 
     _log(
@@ -918,7 +959,11 @@ def main() -> None:
             res = _api_request("POST", "/api/agy/worker/claim", claim_payload)
             job = res.get("job")
             if job:
-                _run_job(job)
+                _set_hub_busy(True)
+                try:
+                    _run_job(job)
+                finally:
+                    _set_hub_busy(False)
                 refreshed_quota = _detect_usage_quota()
                 if refreshed_quota:
                     claim_payload["quota"] = refreshed_quota

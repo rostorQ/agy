@@ -1,0 +1,129 @@
+# Dockge 단일 스택 완전통합 compose.yaml (Agy Hub + agy-1/2/3, OCI 2CPU / 16GB RAM 기준)
+# - 완전통합(레벨 2): agy-hub가 agy_bridge.py 폴링 없이 내부 네트워크(:8790)로 agy-1/2/3에 직접 연결 + SSE 실시간 스트리밍
+# - Peer MCP 자율 협업: 에이전트끼리도 peers MCP(peer_list, peer_ask(peer="auto"), peer_broadcast 등)로 직접 분업
+# - 전역변수 공유: Dockge .env 탭(./.env)과 선택적 ./workspace/.env의 모든 변수가 모든 컨테이너에 자동 주입됨
+# - 결과물 공유: ./workspace:/workspace 를 agy-hub + agy-1/2/3 가 모두 공유 (업/다운로드 복사 불필요)
+# - OAuth 계정 격리: ./data/agy1, ./data/agy2, ./data/agy3 로 로그인 토큰·키링·세션 완전 분리
+# - 리버스 프록시(proxy_net) 업스트림:
+#   - Agy Hub:  http://agy-hub:8000  (루프백: ${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7680})
+#   - agy-1:    http://agy-1:7681    (루프백: ${WEB_TERMINAL_BIND:-127.0.0.1}:7681 / 대시보드: agy-1:8787)
+#   - agy-2:    http://agy-2:7681    (루프백: ${WEB_TERMINAL_BIND:-127.0.0.1}:7682)
+#   - agy-3:    http://agy-3:7681    (루프백: ${WEB_TERMINAL_BIND:-127.0.0.1}:7683)
+
+x-agy-common: &agy-common
+  image: ghcr.io/rostorq/agy-agent:latest
+  restart: unless-stopped
+  labels:
+    - "com.centurylinklabs.watchtower.enable=true"
+  shm_size: 1gb
+  mem_limit: ${AGY_MEM_LIMIT:-4g}
+  cpus: ${AGY_CPUS:-1.5}
+  env_file:
+    - path: ./.env
+      required: false
+    - path: ./workspace/.env
+      required: false
+  networks:
+    - default
+    - proxy_net
+
+services:
+  agy-hub:
+    image: ${AGY_HUB_IMAGE:-ghcr.io/rostorq/agy-hub:latest}
+    container_name: agy-hub
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    mem_limit: ${AGY_HUB_MEM_LIMIT:-512m}
+    ports:
+      - "${AGY_HUB_BIND:-127.0.0.1}:${AGY_HUB_PORT:-7680}:8000"
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+      - DATABASE_PATH=/data/app.db
+      - APP_STATIC_DIR=/app/static
+      - WORKSPACE_WORK_DIR=/workspace/_work
+      - WORKSPACE_ROOT_DIR=/workspace
+      - PEER_NODES=${PEER_NODES:-agy-1,agy-2,agy-3}
+      - PEER_TOKEN=${PEER_TOKEN:-}
+      - PEER_PORT=${PEER_PORT:-8790}
+    volumes:
+      - ./data/agy-hub:/data
+      - ./workspace:/workspace
+    networks:
+      - default
+      - proxy_net
+
+  agy-1:
+    <<: *agy-common
+    container_name: agy-1
+    ports:
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7681:7681"
+      - "${DASHBOARD_BIND:-127.0.0.1}:8787:8787"
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+      - PEER_SELF_ID=${AGY_1_WORKER_ID:-agy-1}
+      - AGY_WORKER_ID=${AGY_1_WORKER_ID:-agy-1}
+      - AGY_WORKER_NAME=${AGY_1_WORKER_NAME:-agy-1}
+      - WEB_TERMINAL_TITLE=${AGY_1_WORKER_NAME:-agy-1}
+      - WORKSPACE_WORK_DIR=/workspace/_work/agy-1
+      - WEB_TERMINAL_UPLOAD_DIR=/workspace/_work/agy-1
+      - ENABLE_SCHEDULE_DASHBOARD=true
+      - SKIP_WORKSPACE_CHOWN=false
+      # 기존 서버별 키링 비밀번호가 서로 달랐다면 아래 주석을 풀어 개별 지정 가능
+      # - KEYRING_PASSWORD=${AGY_1_KEYRING_PASSWORD}
+    volumes:
+      - ./workspace:/workspace
+      - ./data/agy1/gemini:/home/node/.gemini
+      - ./data/agy1/config:/home/node/.config
+      - ./data/agy1/keyrings:/home/node/.local/share/keyrings
+
+  agy-2:
+    <<: *agy-common
+    container_name: agy-2
+    ports:
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7682:7681"
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+      - PEER_SELF_ID=${AGY_2_WORKER_ID:-agy-2}
+      - AGY_WORKER_ID=${AGY_2_WORKER_ID:-agy-2}
+      - AGY_WORKER_NAME=${AGY_2_WORKER_NAME:-agy-2}
+      - WEB_TERMINAL_TITLE=${AGY_2_WORKER_NAME:-agy-2}
+      - WORKSPACE_WORK_DIR=/workspace/_work/agy-2
+      - WEB_TERMINAL_UPLOAD_DIR=/workspace/_work/agy-2
+      - ENABLE_SCHEDULE_DASHBOARD=false
+      - SKIP_WORKSPACE_CHOWN=true
+      # - KEYRING_PASSWORD=${AGY_2_KEYRING_PASSWORD}
+    volumes:
+      - ./workspace:/workspace
+      - ./data/agy2/gemini:/home/node/.gemini
+      - ./data/agy2/config:/home/node/.config
+      - ./data/agy2/keyrings:/home/node/.local/share/keyrings
+
+  agy-3:
+    <<: *agy-common
+    container_name: agy-3
+    ports:
+      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7683:7681"
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+      - PEER_SELF_ID=${AGY_3_WORKER_ID:-agy-3}
+      - AGY_WORKER_ID=${AGY_3_WORKER_ID:-agy-3}
+      - AGY_WORKER_NAME=${AGY_3_WORKER_NAME:-agy-3}
+      - WEB_TERMINAL_TITLE=${AGY_3_WORKER_NAME:-agy-3}
+      - WORKSPACE_WORK_DIR=/workspace/_work/agy-3
+      - WEB_TERMINAL_UPLOAD_DIR=/workspace/_work/agy-3
+      - ENABLE_SCHEDULE_DASHBOARD=false
+      - SKIP_WORKSPACE_CHOWN=true
+      # - KEYRING_PASSWORD=${AGY_3_KEYRING_PASSWORD}
+    volumes:
+      - ./workspace:/workspace
+      - ./data/agy3/gemini:/home/node/.gemini
+      - ./data/agy3/config:/home/node/.config
+      - ./data/agy3/keyrings:/home/node/.local/share/keyrings
+
+networks:
+  proxy_net:
+    external: true

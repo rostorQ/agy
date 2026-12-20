@@ -9,10 +9,21 @@ if [ "$(id -u)" = "0" ]; then
     chown -R node:node "$d" || echo "[entrypoint] chown 실패: $d (NAS 폴더 권한/ACL 확인)" >&2
   done
   mkdir -p /workspace/screenshots /workspace/tmux /workspace/_work
+  for wd in "${WORKSPACE_WORK_DIR:-}" "${WEB_TERMINAL_UPLOAD_DIR:-}"; do
+    if [ -n "$wd" ]; then
+      mkdir -p "$wd"
+      chown -R node:node "$wd" || echo "[entrypoint] chown 실패: $wd (볼륨 권한/ACL 확인)" >&2
+    fi
+  done
   # /workspace 하위(schedule-dashboard, 각 자동화 폴더, .env 포함) 중 node 소유가 아닌 파일·폴더만 빠르게 복구
-  find /workspace \( ! -user node -o ! -group node \) -exec chown node:node {} + \
-    || chown -R node:node /workspace \
-    || echo "[entrypoint] chown 실패: /workspace (볼륨 권한/ACL 확인)" >&2
+  # 멀티 워커로 /workspace를 공유할 때는 보조 컨테이너에 SKIP_WORKSPACE_CHOWN=true를 설정해 동시 I/O 경합을 방지한다
+  if [ "${SKIP_WORKSPACE_CHOWN:-false}" != "true" ]; then
+    find /workspace \( ! -user node -o ! -group node \) -exec chown node:node {} + \
+      || chown -R node:node /workspace \
+      || echo "[entrypoint] chown 실패: /workspace (볼륨 권한/ACL 확인)" >&2
+  else
+    echo "[entrypoint] SKIP_WORKSPACE_CHOWN=true: /workspace 전체 chown 건너뜀"
+  fi
   if [ -f /opt/agy_bridge.py ]; then
     cp /opt/agy_bridge.py /tmp/agy_bridge.py \
       && chown node:node /tmp/agy_bridge.py \
@@ -64,11 +75,14 @@ if [ -n "$GEMINI_API_KEY" ] && [ ! -f "$CFG" ]; then
   printf '{\n  "modelProvider": "gemini"\n}\n' > "$CFG"
 fi
 
-# 3) 작업물 저장 규칙: /workspace/AGENTS.md (없을 때만 생성, 고친 내용은 보존)
+# 3) 작업물 저장 규칙: /workspace/AGENTS.md (없을 때만 원자적으로 생성, 고친 내용은 보존)
 #    agy는 작업 디렉터리의 AGENTS.md를 항상 적용한다
 mkdir -p /workspace/screenshots /workspace/_work
+if [ -n "${WORKSPACE_WORK_DIR:-}" ]; then mkdir -p "$WORKSPACE_WORK_DIR"; fi
+if [ -n "${WEB_TERMINAL_UPLOAD_DIR:-}" ]; then mkdir -p "$WEB_TERMINAL_UPLOAD_DIR"; fi
 if [ ! -f /workspace/AGENTS.md ]; then
-  cat > /workspace/AGENTS.md <<'RULES'
+  AGENTS_TMP="/workspace/.AGENTS.md.tmp.$$"
+  cat > "$AGENTS_TMP" <<'RULES'
 # 작업 저장 규칙
 
 - 모든 작업물(문서, 코드, 데이터, 스크립트, 다운로드한 파일, 로그)은 /workspace 아래에만 저장한다.
@@ -78,16 +92,26 @@ if [ ! -f /workspace/AGENTS.md ]; then
 - 작업물이 여러 개이면 /workspace/작업이름/ 폴더를 만들어 그 안에 모은다.
 - 파일을 저장한 뒤에는 저장한 전체 경로를 사용자에게 알려 준다.
 - 기존 파일을 덮어쓰거나 삭제하기 전에 사용자에게 확인한다.
+
+# 멀티 에이전트 협업 규칙 (peers MCP)
+
+- `peers` MCP가 활성화되어 있으면 같은 스택의 다른 에이전트(`agy-1`, `agy-2`, `agy-3`)와 협업할 수 있으며 모두 `/workspace`를 공유한다.
+- 남은 쿼터나 작업 가능 여부를 확인할 때는 `peer_list(include_usage=true)`를 사용한다.
+- 내 쿼터가 부족하거나 다른 계정에 작업을 위임할 때는 `peer_ask(peer="auto", ...)` 또는 `peer_start_task(peer="auto", ...)`를 사용해 가장 한가하고 쿼터가 많이 남은 에이전트에 자동 배정한다.
+- 병렬 리서치·교차 검증·역할 분담(작성/리뷰)이 필요할 때는 `peer_broadcast` 또는 `peer_start_task`로 동시에 맡기고, 공유 폴더 `/workspace/작업이름/` 경로를 주고받으며 결과를 통합한다.
 RULES
+  mv -n "$AGENTS_TMP" /workspace/AGENTS.md 2>/dev/null || true
+  rm -f "$AGENTS_TMP"
 fi
 
-# 3-0) tmux 영구 설정: /workspace/tmux/tmux.conf (없을 때만 생성, 수정 내용 보존)
+# 3-0) tmux 영구 설정: /workspace/tmux/tmux.conf (없을 때만 원자적으로 생성, 수정 내용 보존)
 #      tmux 3.3a가 시작 시 자동 로드하도록 /home/node/.config/tmux/tmux.conf에 심볼릭 링크 연결
 TMUX_CONF_SRC=/workspace/tmux/tmux.conf
 TMUX_CONF_DST="$HOME/.config/tmux/tmux.conf"
 mkdir -p /workspace/tmux "$HOME/.config/tmux"
 if [ ! -f "$TMUX_CONF_SRC" ]; then
-  cat > "$TMUX_CONF_SRC" <<'TMUXCONF'
+  TMUX_TMP="/workspace/tmux/.tmux.conf.tmp.$$"
+  cat > "$TMUX_TMP" <<'TMUXCONF'
 set -g mouse on
 set -g history-limit 10000
 set -g set-clipboard on
@@ -96,7 +120,9 @@ bind-key -T root MouseDrag1Pane if-shell -F "#{pane_in_mode}" "send-keys -M" "co
 bind-key -T copy-mode MouseDragEnd1Pane send-keys -X copy-selection-and-cancel
 bind-key -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-selection-and-cancel
 TMUXCONF
-else
+  mv -n "$TMUX_TMP" "$TMUX_CONF_SRC" 2>/dev/null || true
+  rm -f "$TMUX_TMP"
+elif [ "${SKIP_WORKSPACE_CHOWN:-false}" != "true" ]; then
   grep -q 'set-clipboard' "$TMUX_CONF_SRC" || printf '\nset -g set-clipboard on\n' >> "$TMUX_CONF_SRC"
   grep -q 'terminal-features.*clipboard' "$TMUX_CONF_SRC" || printf "set -as terminal-features ',xterm*:clipboard'\n" >> "$TMUX_CONF_SRC"
   grep -q 'MouseDrag1Pane' "$TMUX_CONF_SRC" || printf 'bind-key -T root MouseDrag1Pane if-shell -F "#{pane_in_mode}" "send-keys -M" "copy-mode -M"\n' >> "$TMUX_CONF_SRC"
@@ -169,12 +195,23 @@ else
   cat /tmp/fetch-mcp-check.log >&2
 fi
 
+# 3-9) Peer MCP 등록 (컨테이너 간 직접 협업용, PEER_TOKEN 설정 시 자동 등록)
+PEER_MCP=/opt/peer/peer-mcp.js
+if [ "${PEER_ENABLED:-true}" != "false" ] && [ -n "${PEER_TOKEN:-}" ] && [ -f "$PEER_MCP" ]; then
+  if ! agy mcp list 2>/dev/null | grep -q '\bpeers\b'; then
+    agy mcp add peers -- node "$PEER_MCP" \
+      || echo "[entrypoint] Peer MCP 등록 실패: 'agy mcp add --help'로 문법 확인 필요" >&2
+  fi
+  echo "[entrypoint] Peer MCP 점검 OK: $PEER_MCP"
+fi
+
 # 4) 웹 터미널(PIN 게이트웨이 7681 -> 루프백 ttyd 7682): WEB_TERMINAL_PIN이 4자리 숫자일 때만 켠다
 #    워치독: ttyd 또는 pin-gateway가 죽으면(크래시, OOM 등) 자동으로 다시 띄운다
 #    set +e: 부모 셸의 set -e가 서브셸에 상속되면 프로세스가 0이 아닌 코드로 죽는 순간
 #    워치독 루프 자체가 즉시 종료돼 재시작이 일어나지 않는다. 이를 막기 위해 서브셸 안에서 해제한다.
 case "$WEB_TERMINAL_PIN" in
   [0-9][0-9][0-9][0-9])
+    TERM_TITLE="${WEB_TERMINAL_TITLE:-${AGY_WORKER_NAME:-Antigravity}}"
     (
       set +e
       LOG=/tmp/ttyd.log
@@ -187,7 +224,7 @@ case "$WEB_TERMINAL_PIN" in
           -t fontSize=15 -t rendererType=canvas -t disableLeaveAlert=true -t scrollback=5000 \
           -t 'theme={"background":"#1e1e1e"}' \
           -t 'wordSeparator= ()[]{}<>"'"'"',' \
-          -t titleFixed=Antigravity \
+          -t "titleFixed=$TERM_TITLE" \
           -w /workspace tmux new-session -A -s agy agy >>"$LOG" 2>&1
         echo "[entrypoint] ttyd 종료됨(종료 코드 $?). 2초 후 재시작" >&2
         sleep 2
@@ -217,7 +254,8 @@ case "$WEB_TERMINAL_PIN" in
 esac
 
 # 5) 대시보드(schedule-dashboard) 자동 시작 + 워치독: 실패 로그 출력 및 중단 시 자동 복구
-if [ -f /workspace/schedule-dashboard/daemon.sh ]; then
+#    멀티 워커 환경에서는 대표 컨테이너 1개만 ENABLE_SCHEDULE_DASHBOARD=true로 켜고 나머지는 false로 끈다
+if [ "${ENABLE_SCHEDULE_DASHBOARD:-true}" = "true" ] && [ -f /workspace/schedule-dashboard/daemon.sh ]; then
   if bash /workspace/schedule-dashboard/daemon.sh start >/tmp/schedule-dashboard-start.log 2>&1; then
     echo "[entrypoint] schedule-dashboard 시작 완료"
   else
@@ -235,6 +273,8 @@ if [ -f /workspace/schedule-dashboard/daemon.sh ]; then
       fi
     done
   ) &
+elif [ -f /workspace/schedule-dashboard/daemon.sh ]; then
+  echo "[entrypoint] ENABLE_SCHEDULE_DASHBOARD=${ENABLE_SCHEDULE_DASHBOARD}: schedule-dashboard 자동 시작 건너뜀"
 fi
 
 # 6) Agy Hub 원격 브릿지 워커: 토큰과 스크립트가 있을 때만 워치독으로 자동 시작
@@ -259,6 +299,25 @@ if [ -n "$AGY_WORKER_TOKEN" ] && [ -n "$BRIDGE_SCRIPT" ]; then
     done
   ) &
   echo "[entrypoint] Agy Hub 브릿지 워커 시작 (${AGY_WORKER_ID:-agy} -> ${AGY_HUB_URL:-})"
+fi
+
+# 7) 컨테이너 간 Peer MCP 내부 RPC 데몬: PEER_TOKEN이 있을 때만 내부 네트워크에서 워치독으로 자동 시작
+PEER_DAEMON=/opt/peer/peer-daemon.js
+if [ "${PEER_ENABLED:-true}" != "false" ] && [ -n "${PEER_TOKEN:-}" ] && [ -f "$PEER_DAEMON" ]; then
+  (
+    set +e
+    LOG=/tmp/peer-daemon.log
+    MAX_LOG_SIZE=$((10 * 1024 * 1024))
+    while true; do
+      if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt "$MAX_LOG_SIZE" ]; then
+        : > "$LOG"
+      fi
+      node "$PEER_DAEMON" >>"$LOG" 2>&1
+      echo "[entrypoint] peer-daemon 종료됨(종료 코드 $?). 3초 후 재시작" >&2
+      sleep 3
+    done
+  ) &
+  echo "[entrypoint] Peer MCP 내부 데몬 시작 (${PEER_SELF_ID:-${AGY_WORKER_ID:-agy}} :${PEER_PORT:-8790})"
 fi
 
 exec "$@"
