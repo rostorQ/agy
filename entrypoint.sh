@@ -205,6 +205,16 @@ if [ "${PEER_ENABLED:-true}" != "false" ] && [ -n "${PEER_TOKEN:-}" ] && [ -f "$
   echo "[entrypoint] Peer MCP 점검 OK: $PEER_MCP"
 fi
 
+# 3-10) 공용 작업큐 MCP 등록 (AI Hub /api/queue/* 연동, PEER_TOKEN 설정 시 자동 등록)
+QUEUE_MCP=/opt/queue/queue-mcp.js
+if [ "${PEER_ENABLED:-true}" != "false" ] && [ -n "${PEER_TOKEN:-}" ] && [ -f "$QUEUE_MCP" ]; then
+  if ! agy mcp list 2>/dev/null | grep -q '\bqueue\b'; then
+    agy mcp add queue -- node "$QUEUE_MCP" \
+      || echo "[entrypoint] Queue MCP 등록 실패: 'agy mcp add --help'로 문법 확인 필요" >&2
+  fi
+  echo "[entrypoint] Queue MCP 점검 OK: $QUEUE_MCP"
+fi
+
 # 4) 웹 터미널(PIN 게이트웨이 7681 -> 루프백 ttyd 7682): WEB_TERMINAL_PIN이 4자리 숫자일 때만 켠다
 #    워치독: ttyd 또는 pin-gateway가 죽으면(크래시, OOM 등) 자동으로 다시 띄운다
 #    set +e: 부모 셸의 set -e가 서브셸에 상속되면 프로세스가 0이 아닌 코드로 죽는 순간

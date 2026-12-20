@@ -400,7 +400,12 @@ function collectNewArtifacts(sinceMs) {
           continue;
         }
         if (st.mtimeMs >= sinceMs - 1000 && st.size <= MAX_ARTIFACT_BYTES) {
-          const rp = fs.realpathSync(full);
+          let rp;
+          try {
+            rp = fs.realpathSync(full);
+          } catch {
+            continue;
+          }
           if (seen.has(rp)) continue;
           seen.add(rp);
           const relWorkspace = path.relative(AGY_WORKDIR, full).split(path.sep).join('/');
@@ -787,10 +792,19 @@ async function startTask(params) {
         if (evErr) task.streamError = evErr;
         const { convId: evConv, delta, finalText } = extractStreamEvent(parsed);
         if (evConv) task.conversationId = evConv;
-        if (delta) { task.chunks.push(delta); changed = true; }
+        if (delta) {
+          task.chunks.push(delta);
+          if (task.chunks.length > 600) {
+            task.chunks = [task.chunks.join('')];
+          }
+          changed = true;
+        }
         if (finalText) { task.finalOverride = finalText; changed = true; }
       } else {
         task.chunks.push(line + '\n');
+        if (task.chunks.length > 600) {
+          task.chunks = [task.chunks.join('')];
+        }
         changed = true;
       }
     }
@@ -846,9 +860,27 @@ async function startTask(params) {
 
   proc.on('close', (code) => {
     clearTimeout(task.timeoutTimer);
-    if (stdoutBuf.trim()) {
-      task.chunks.push(stdoutBuf.trim());
-      stdoutBuf = '';
+    const tail = stdoutBuf.trim();
+    stdoutBuf = '';
+    if (tail) {
+      let parsedTail = null;
+      if (tail.startsWith('{')) {
+        try {
+          parsedTail = JSON.parse(tail);
+        } catch {
+          parsedTail = null;
+        }
+      }
+      if (parsedTail && typeof parsedTail === 'object') {
+        const evErr = extractErrorFromEvent(parsedTail);
+        if (evErr) task.streamError = evErr;
+        const { convId: evConv, delta, finalText } = extractStreamEvent(parsedTail);
+        if (evConv) task.conversationId = evConv;
+        if (delta) task.chunks.push(delta);
+        if (finalText) task.finalOverride = finalText;
+      } else {
+        task.chunks.push(tail);
+      }
     }
     task.exitCode = code;
     task.finishedAtMs = Date.now();
@@ -874,7 +906,12 @@ async function startTask(params) {
       task.error = task.streamError || stderrText || `agy exited with code ${code}`;
     }
 
-    task.attachments = collectNewArtifacts(task.startedAtMs);
+    try {
+      task.attachments = collectNewArtifacts(task.startedAtMs);
+    } catch (artErr) {
+      log(`Artifact scan failed for ${taskId}: ${artErr.message}`);
+      task.attachments = [];
+    }
     syncPeerBusyFile();
     // Refresh cached usage asynchronously after job completion
     getUsage(true).catch(() => {});

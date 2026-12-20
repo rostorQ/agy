@@ -59,12 +59,14 @@ COPY worker/agy_bridge.py /opt/agy_bridge.py
 RUN chmod 644 /opt/agy_bridge.py \
  && python3 -m py_compile /opt/agy_bridge.py
 
-# 컨테이너 간 직접 협업용 Peer MCP + 내부 RPC 데몬 내장 (외부 패키지 불필요)
+# 컨테이너 간 직접 협업용 Peer MCP + 내부 RPC 데몬 + 공용 큐 MCP 내장 (외부 패키지 불필요)
 COPY peer/peer-daemon.js /opt/peer/peer-daemon.js
 COPY peer/peer-mcp.js /opt/peer/peer-mcp.js
-RUN chmod 755 /opt/peer/peer-daemon.js /opt/peer/peer-mcp.js \
+COPY queue/queue-mcp.js /opt/queue/queue-mcp.js
+RUN chmod 755 /opt/peer/peer-daemon.js /opt/peer/peer-mcp.js /opt/queue/queue-mcp.js \
  && node --check /opt/peer/peer-daemon.js \
- && node --check /opt/peer/peer-mcp.js
+ && node --check /opt/peer/peer-mcp.js \
+ && node --check /opt/queue/queue-mcp.js
 
 # 기본 node 계정(uid 1000)으로 agy 설치
 USER node

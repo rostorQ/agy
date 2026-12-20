@@ -4,11 +4,12 @@
 # - 전역변수 공유: Dockge .env 탭(./.env)과 선택적 ./workspace/.env의 모든 변수가 모든 컨테이너에 자동 주입됨
 # - 결과물 공유: ./workspace:/workspace 를 aihub + agy-1/2/3 가 모두 공유 (업/다운로드 복사 불필요)
 # - OAuth 계정 격리: ./data/agy1, ./data/agy2, ./data/agy3 로 로그인 토큰·키링·세션 완전 분리
-# - 접속 방식 (proxy_net 미사용, 호스트 7400번대 포트 바인딩):
-#   - AI Hub:   ${AIHUB_BIND:-127.0.0.1}:${AIHUB_PORT:-7400} -> 8000
-#   - agy-1:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7401 -> 7681 (대시보드: ${DASHBOARD_BIND:-127.0.0.1}:7487 -> 8787)
-#   - agy-2:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7402 -> 7681
-#   - agy-3:    ${WEB_TERMINAL_BIND:-127.0.0.1}:7403 -> 7681
+# - 접속 방식 (호스트 7400번대 포트 직접 매핑):
+#   - AI Hub:   7400 -> 8000
+#   - agy-1:    7401 -> 7681 (대시보드: 7487 -> 8787)
+#   - agy-2:    7402 -> 7681
+#   - agy-3:    7403 -> 7681
+#   - queue-db: 7432 -> 5432 (전용 작업큐 PostgreSQL — 외부 접속은 Tailscale/방화벽 허용 권장)
 
 x-agy-common: &agy-common
   image: ghcr.io/rostorq/agy-agent:latest
@@ -23,19 +24,43 @@ x-agy-common: &agy-common
       required: false
     - path: ./workspace/.env
       required: false
-  networks:
-    - default
 
 services:
+  queue-db:
+    image: postgres:16-alpine
+    container_name: queue-db
+    restart: unless-stopped
+    mem_limit: ${QUEUE_DB_MEM_LIMIT:-256m}
+    ports:
+      - "${QUEUE_DB_PORT:-7432}:5432"
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+      - POSTGRES_DB=${QUEUE_DB_NAME:-work_queue}
+      - POSTGRES_USER=${QUEUE_DB_USER:-queue_admin}
+      - POSTGRES_PASSWORD=${QUEUE_DB_PASSWORD:?QUEUE_DB_PASSWORD must be set in .env}
+      - QUEUE_WORKER_USER=${QUEUE_WORKER_USER:-queue_worker}
+      - QUEUE_WORKER_PASSWORD=${QUEUE_WORKER_PASSWORD:-}
+    volumes:
+      - ./data/queue-db:/var/lib/postgresql/data
+      - ./queue-db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${QUEUE_DB_USER:-queue_admin} -d ${QUEUE_DB_NAME:-work_queue}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
   aihub:
     image: ${AIHUB_IMAGE:-ghcr.io/rostorq/agy-hub:latest}
     container_name: aihub
     restart: unless-stopped
+    depends_on:
+      queue-db:
+        condition: service_healthy
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     mem_limit: ${AIHUB_MEM_LIMIT:-512m}
     ports:
-      - "${AIHUB_BIND:-127.0.0.1}:${AIHUB_PORT:-7400}:8000"
+      - "7400:8000"
     env_file:
       - path: ./.env
         required: false
@@ -43,6 +68,7 @@ services:
       - TZ=${TZ:-Asia/Seoul}
       - APP_NAME=${APP_NAME:-AI Hub}
       - DATABASE_PATH=/data/app.db
+      - QUEUE_DATABASE_URL=postgresql://${QUEUE_DB_USER:-queue_admin}:${QUEUE_DB_PASSWORD:?QUEUE_DB_PASSWORD must be set in .env}@queue-db:5432/${QUEUE_DB_NAME:-work_queue}
       - APP_STATIC_DIR=/app/static
       - WORKSPACE_WORK_DIR=/workspace/_work
       - WORKSPACE_ROOT_DIR=/workspace
@@ -52,18 +78,16 @@ services:
     volumes:
       - ./data/aihub:/data
       - ./workspace:/workspace
-    networks:
-      - default
-      - proxy_net
 
   agy-1:
     <<: *agy-common
     container_name: agy-1
     ports:
-      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7401:7681"
-      - "${DASHBOARD_BIND:-127.0.0.1}:7487:8787"
+      - "7401:7681"
+      - "7487:8787"
     environment:
       - TZ=${TZ:-Asia/Seoul}
+      - AIHUB_URL=http://aihub:8000
       - PEER_SELF_ID=${AGY_1_WORKER_ID:-agy-1}
       - AGY_WORKER_ID=${AGY_1_WORKER_ID:-agy-1}
       - AGY_WORKER_NAME=${AGY_1_WORKER_NAME:-agy-1}
@@ -84,9 +108,10 @@ services:
     <<: *agy-common
     container_name: agy-2
     ports:
-      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7402:7681"
+      - "7402:7681"
     environment:
       - TZ=${TZ:-Asia/Seoul}
+      - AIHUB_URL=http://aihub:8000
       - PEER_SELF_ID=${AGY_2_WORKER_ID:-agy-2}
       - AGY_WORKER_ID=${AGY_2_WORKER_ID:-agy-2}
       - AGY_WORKER_NAME=${AGY_2_WORKER_NAME:-agy-2}
@@ -106,9 +131,10 @@ services:
     <<: *agy-common
     container_name: agy-3
     ports:
-      - "${WEB_TERMINAL_BIND:-127.0.0.1}:7403:7681"
+      - "7403:7681"
     environment:
       - TZ=${TZ:-Asia/Seoul}
+      - AIHUB_URL=http://aihub:8000
       - PEER_SELF_ID=${AGY_3_WORKER_ID:-agy-3}
       - AGY_WORKER_ID=${AGY_3_WORKER_ID:-agy-3}
       - AGY_WORKER_NAME=${AGY_3_WORKER_NAME:-agy-3}
