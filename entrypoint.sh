@@ -85,20 +85,28 @@ if [ ! -f /workspace/AGENTS.md ]; then
   cat > "$AGENTS_TMP" <<'RULES'
 # 작업 저장 규칙
 
-- 모든 작업물(문서, 코드, 데이터, 스크립트, 다운로드한 파일, 로그)은 /workspace 아래에만 저장한다.
-- /tmp, 홈 디렉터리(~), 그 외 경로에는 작업물을 저장하지 않는다. 임시 파일이 꼭 필요하면 /workspace/tmp 를 쓰고 작업이 끝나면 지운다.
-- 스크린샷은 /workspace/screenshots/ 에 저장한다. 파일을 저장할 때는 반드시 /workspace/screenshots/이름.png 처럼 전체 경로를 지정한다.
-- 웹 터미널에서 붙여넣기(Ctrl+V) 또는 드래그 앤 드롭으로 첨부된 이미지 및 Agy Hub 공유 파일은 /workspace/_work/ 에 저장된다.
-- 작업물이 여러 개이면 /workspace/작업이름/ 폴더를 만들어 그 안에 모은다.
-- 파일을 저장한 뒤에는 저장한 전체 경로를 사용자에게 알려 준다.
-- 기존 파일을 덮어쓰거나 삭제하기 전에 사용자에게 확인한다.
+- 모든 작업물(문서, 코드, 데이터, 스크립트, 다운로드, 로그)은 `/workspace` 아래에만 저장한다.
+- `/tmp`, 홈(`~`) 등 외부 경로에는 저장하지 않는다. 임시 파일은 `/workspace/tmp`에 두고 종료 시 삭제한다.
+- 스크린샷은 `/workspace/screenshots/이름.png` 전체 경로로 저장한다.
+- 웹 터미널 업로드 및 AI Hub 공유 파일은 `/workspace/_work/`, 공용 큐 미러는 `/workspace/_queue/`에 위치한다.
+- 파일이 여러 개면 `/workspace/작업이름/` 폴더에 모으고, 저장 후 전체 경로를 안내한다.
+- 대화형 세션에서는 기존 파일 덮어쓰기·삭제 전 사용자에게 확인한다. 백그라운드 위임(`peers`/`queue`/AI Hub)에서는 지시된 출력 파일만 갱신하고, 명시되지 않은 기존 파일 삭제는 금지한다.
 
-# 멀티 에이전트 협업 규칙 (peers MCP)
+# 보안 규칙
 
-- `peers` MCP가 활성화되어 있으면 같은 스택의 다른 에이전트(`agy-1`, `agy-2`, `agy-3`)와 협업할 수 있으며 모두 `/workspace`를 공유한다.
-- 남은 쿼터나 작업 가능 여부를 확인할 때는 `peer_list(include_usage=true)`를 사용한다.
-- 내 쿼터가 부족하거나 다른 계정에 작업을 위임할 때는 `peer_ask(peer="auto", ...)` 또는 `peer_start_task(peer="auto", ...)`를 사용해 가장 한가하고 쿼터가 많이 남은 에이전트에 자동 배정한다.
-- 병렬 리서치·교차 검증·역할 분담(작성/리뷰)이 필요할 때는 `peer_broadcast` 또는 `peer_start_task`로 동시에 맡기고, 공유 폴더 `/workspace/작업이름/` 경로를 주고받으며 결과를 통합한다.
+- `env`, `printenv`, `cat .env` 등으로 환경변수 전체나 비밀번호·토큰을 출력하지 않는다. (필요한 키는 코드·명령에서 `$변수명`으로만 참조)
+- `/workspace/.env` 및 인증 관련 설정 파일은 명시적 요청 없이 수정·출력하지 않는다.
+
+# 멀티 에이전트 협업 (`peers` MCP)
+
+- 같은 스택의 `agy-1`, `agy-2`, `agy-3`는 `/workspace`를 공유한다.
+- 쿼터·가용 확인은 `peer_list(include_usage=true)`, 자동 위임은 `peer_ask(peer="auto", ...)` 또는 `peer_start_task(peer="auto", ...)`를 사용한다.
+- 병렬 리서치·교차 검증은 `peer_broadcast` 또는 `peer_start_task`로 분담하고 `/workspace/작업이름/` 경로로 결과를 통합한다.
+
+# 공용 작업큐 (`queue` MCP)
+
+- 공용 큐 작업을 확인할 때는 `queue_list`, 선점할 때는 `queue_claim`, 완료 시 `queue_complete(order_id, result_markdown, output_file_path)`, 실패 시 `queue_fail`을 사용한다.
+- `acceptance_criteria`가 지정된 작업은 필수 항목을 반드시 본문에 포함해 제출한다.
 RULES
   mv -n "$AGENTS_TMP" /workspace/AGENTS.md 2>/dev/null || true
   rm -f "$AGENTS_TMP"

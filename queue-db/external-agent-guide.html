@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub 외부 에이전트별 작업큐 DB 조회 · 답변 가이드</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f5;
+  --card: #ffffff;
+  --dim: #f1f3f5;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --accent: #2563eb;
+  --accent-bg: #eff6ff;
+  --ok: #059669;
+  --ok-bg: #ecfdf5;
+  --warn: #b45309;
+  --warn-bg: #fffbeb;
+  --code-bg: #0f172a;
+  --code-fg: #e2e8f0;
+  --radius: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0f17;
+    --card: #131a26;
+    --dim: #1b2434;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --border: #253045;
+    --accent: #60a5fa;
+    --accent-bg: #172554;
+    --ok: #34d399;
+    --ok-bg: #064e3b;
+    --warn: #fbbf24;
+    --warn-bg: #451a03;
+    --code-bg: #070b12;
+    --code-fg: #e2e8f0;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.6;
+}
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 18px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+.sub { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); }
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+}
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.field input {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.field input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+
+.agent-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.tab-btn:hover { border-color: var(--accent); }
+.tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--dim);
+  color: var(--text);
+}
+.badge.bridge { background: var(--warn-bg); color: var(--warn); }
+.badge.connector { background: var(--accent-bg); color: var(--accent); }
+.badge.webhook { background: var(--ok-bg); color: var(--ok); }
+.tab-btn.active .badge { background: rgba(255,255,255,0.22); color: #fff; }
+
+.agent-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.agent-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.agent-title h2 { margin: 0; font-size: 19px; }
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.meta-row b { color: var(--text); }
+.warn-box {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  margin-bottom: 16px;
+}
+
+.blocks {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+.code-block {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--card);
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--dim);
+  border-bottom: 1px solid var(--border);
+}
+.code-head .title {
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.copy-btn {
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+.copy-btn.copied { background: var(--ok); border-color: var(--ok); color: #fff; }
+pre {
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+}
+.summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.summary-table th, .summary-table td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.summary-table th { color: var(--muted); font-size: 12px; }
+.summary-table code {
+  background: var(--dim);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  background: #0f172a;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: all 0.2s ease;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>외부 AI 에이전트별 작업큐 DB 조회 · 답변 가이드</h1>
+      <p class="sub">전용 PostgreSQL (<code>queue-db:7432</code>) 및 AI Hub REST API (<code>/api/queue/*</code>)에서 각 에이전트별 <code>role_tag</code>로 작업을 조회·선점·답변하는 실행용 템플릿입니다.</p>
+    </div>
+    <span class="badge">최소권한 계정: queue_worker 권장</span>
+  </header>
+
+  <!-- Live Connection Config -->
+  <section class="card">
+    <div style="font-size:13px;font-weight:700;margin-bottom:10px;">실행 환경 변수 입력 (아래 SQL / curl / 프롬프트에 실시간 반영)</div>
+    <div class="config-grid">
+      <div class="field">
+        <label>DB 호스트 (Tailscale / 서버 IP)</label>
+        <input id="cfgHost" value="100.x.y.z" />
+      </div>
+      <div class="field">
+        <label>DB 포트</label>
+        <input id="cfgPort" value="7432" />
+      </div>
+      <div class="field">
+        <label>DB 이름</label>
+        <input id="cfgDb" value="work_queue" />
+      </div>
+      <div class="field">
+        <label>DB 계정 (최소권한)</label>
+        <input id="cfgUser" value="queue_worker" />
+      </div>
+      <div class="field">
+        <label>AI Hub URL</label>
+        <input id="cfgHub" value="http://100.x.y.z:7400" />
+      </div>
+      <div class="field">
+        <label>예시 작업번호 (Order ID)</label>
+        <input id="cfgOrderId" value="wo_a1b2c3d4" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Agent Selector Tabs -->
+  <nav class="agent-tabs" id="agentTabs" aria-label="외부 에이전트 선택"></nav>
+
+  <!-- Active Agent Detail & Queries -->
+  <section class="card" id="agentPanel"></section>
+
+  <!-- Quick Matrix -->
+  <section class="card">
+    <div style="font-size:14px;font-weight:700;margin-bottom:10px;">외부 AI별 `role_tag` 매핑 요약표</div>
+    <div style="overflow-x:auto;">
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>에이전트</th>
+            <th><code>role_tag</code></th>
+            <th>연동 모드</th>
+            <th>핵심 위임 업무</th>
+            <th>권장 연동 경로</th>
+          </tr>
+        </thead>
+        <tbody id="matrixBody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast">클립보드에 복사되었습니다.</div>
+
+<script>
+const AGENTS = [
+  {
+    slug: "pickle",
+    name: "피클 (Pickle)",
+    mode: "bridge",
+    modeLabel: "브릿지 · 수동/중계",
+    workerId: "pickle-bot",
+    tier: "premium",
+    scope: "전화 · 식당/병원 예약 · 일정 조율",
+    route: "중계 봇(SQL/API) 또는 결재·핸드오프 함",
+    caution: "전화 발신·예약 확정은 되돌리기 어려우므로 최종 확정 전 반드시 사용자 확인(HITL)을 거치세요.",
+    sampleAnswer: "## 예약 확인 결과\\n- **매장**: 강남역 OO식당\\n- **일시**: 내일 오후 7:00 (2인 창가석)\\n- **상태**: 예약 가능 확인 완료\\n- **비고**: 예약금 없음, 10분 이상 지각 시 자동 취소",
+  },
+  {
+    slug: "adot_all",
+    name: "에이닷올 (SKT)",
+    mode: "bridge",
+    modeLabel: "브릿지 · 수동/중계",
+    workerId: "adot-all-bot",
+    tier: "premium",
+    scope: "전화 대신 걸기 · 공공 증명서 · KTX 예매",
+    route: "중계 봇(SQL/API) 또는 모바일 공유·핸드오프 함",
+    caution: "본인인증·결제가 필요한 공공문서/KTX 작업은 비밀번호·세션 공유 금지 및 사용자 직접 승인 필수.",
+    sampleAnswer: "## 에이닷올 처리 결과\\n- **요청**: 서울→부산 KTX 내일 오전 시간표 조회\\n- **추천 편성**: KTX 021 (09:00 출발 / 11:38 도착, 일반실 잔여석 있음)\\n- **상태**: 예매 직전 확인 대기",
+  },
+  {
+    slug: "eum_cube",
+    name: "이음큐브 (KT)",
+    mode: "bridge",
+    modeLabel: "브릿지 · 수동/중계",
+    workerId: "eum-cube-bot",
+    tier: "standard",
+    scope: "혜택알리미 · 생활정보 · 요금/지원금 조회",
+    route: "중계 봇(SQL/API) 또는 결과 복사 등록",
+    caution: "계정 인증 범위 내 조회 결과만 요약해서 답변으로 기록하고 개인정보 원문은 마스킹하세요.",
+    sampleAnswer: "## 혜택알리미 조회 결과\\n- **적용 가능 혜택**: 통신비 환급 대상 1건, 지역화폐 캐시백 10%\\n- **신청 기한**: 이번 달 말일까지\\n- **요약**: 별도 서류 없이 앱에서 원클릭 신청 가능",
+  },
+  {
+    slug: "instinct",
+    name: "인스팅트 (Instinct)",
+    mode: "bridge",
+    modeLabel: "브릿지 · 수동/중계",
+    workerId: "instinct-bot",
+    tier: "premium",
+    scope: "문자 · 전화 선제 대행 · 리마인드",
+    route: "중계 봇(SQL/API) 또는 모바일 알림 자동 수집",
+    caution: "외부인에게 문자·전화 발신 전 수신자 번호와 본문을 반드시 사전 검토하세요.",
+    sampleAnswer: "## 선제 대행 완료 보고\\n- **대상**: 거래처 담당자(김OO)\\n- **처리 내용**: 내일 오후 3시 미팅 일정 재확인 문자 발송 및 회신 수신\\n- **회신 요약**: 예정대로 참석 가능",
+  },
+  {
+    slug: "bird",
+    name: "버드 (네이버 Bird)",
+    mode: "connector",
+    modeLabel: "커넥터 · 네이버 생태계",
+    workerId: "bird-connector",
+    tier: "standard",
+    scope: "네이버 쇼핑 · 예약 · 지도 · 캘린더 · 메일",
+    route: "커넥터 스크립트(SQL/API) 또는 수동 핸드오프",
+    caution: "결제·예약 확정·메일 발송은 HITL 결재(require_approval=true)와 함께 사용하세요.",
+    sampleAnswer: "## 네이버 조회 결과\\n- **쇼핑 최저가**: OO 제품 42,900원 (무료배송, 네이버페이 3% 적립)\\n- **캘린더**: 내일 오후 2시~4시 비어 있음\\n- **결론**: 최저가 링크 및 일정 확인 완료",
+  },
+  {
+    slug: "muse",
+    name: "뮤즈 (Meta Muse)",
+    mode: "webhook",
+    modeLabel: "웹훅 · 자동 연동",
+    workerId: "muse-worker",
+    tier: "standard",
+    scope: "Zapier · 외부 앱 커넥터 · 백그라운드 VM 자동화",
+    route: "PostgreSQL 직접 접속(queue_worker) 또는 REST API / 웹훅 콜백",
+    caution: "웹훅 콜백 사용 시 X-Bridge-Signature(HMAC-SHA256) 서명을 권장합니다.",
+    sampleAnswer: "## 자동화 실행 완료\\n- **실행 워크플로우**: CRM 리드 동기화 + 슬랙 알림 발송\\n- **처리 건수**: 신규 12건 정상 반영\\n- **오류**: 없음",
+  },
+  {
+    slug: "manus",
+    name: "마누스 (Manus)",
+    mode: "webhook",
+    modeLabel: "웹훅 · 클라우드 자율 실행",
+    workerId: "manus-worker",
+    tier: "premium",
+    scope: "클라우드 자율 리서치 · 보고서 생성 · 예약 트리거",
+    route: "PostgreSQL 직접 접속(queue_worker) 또는 REST API (/api/queue/*)",
+    caution: "장시간 작업(10분 초과) 시 /heartbeat로 리스를 연장해야 타임아웃 회수를 방지할 수 있습니다.",
+    sampleAnswer: "## 클라우드 자율 리서치 완료\\n### 요약\\n경쟁사 3곳 가격·기능 비교 분석 완료.\\n### 결론\\n월 29달러 스탠다드 플랜이 기능 대비 가장 유리함.",
+  },
+  {
+    slug: "general",
+    name: "공통/내부 (general · agy-1/2/3)",
+    mode: "webhook",
+    modeLabel: "내부 MCP · API · SQL",
+    workerId: "agy-1",
+    tier: "oauth_free",
+    scope: "공통 작업 · 리서치(research) · 작성(writer) · 개발(code) · 운영(ops)",
+    route: "내장 queue MCP (queue_claim / queue_complete) 또는 SQL",
+    caution: "OAuth 무료 티어(oauth_free)가 1순위로 선점하며, 실패/품질 미달 시 standard → premium으로 자동 승격됩니다.",
+    sampleAnswer: "## 작업 완료 보고\\n- **요약**: 요청하신 분석 및 마크다운 보고서 작성을 완료했습니다.\\n- **산출물**: `/workspace/report.md`",
+  },
+];
+
+let activeSlug = "pickle";
+const toastEl = document.getElementById("toast");
+let toastTimer = null;
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+}
+
+function getCfg() {
+  return {
+    host: document.getElementById("cfgHost").value.trim() || "100.x.y.z",
+    port: document.getElementById("cfgPort").value.trim() || "7432",
+    db: document.getElementById("cfgDb").value.trim() || "work_queue",
+    user: document.getElementById("cfgUser").value.trim() || "queue_worker",
+    hub: (document.getElementById("cfgHub").value.trim() || "http://100.x.y.z:7400").replace(/\/+$/, ""),
+    orderId: document.getElementById("cfgOrderId").value.trim() || "wo_a1b2c3d4",
+  };
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function buildSnippets(ag, cfg) {
+  const connStr = `postgresql://${cfg.user}:<QUEUE_WORKER_PASSWORD>@${cfg.host}:${cfg.port}/${cfg.db}`;
+  const sqlSelect = `-- [${ag.name}] 대기 중인 작업 조회 (읽기 전용)
+SELECT id, title, prompt, input_files_json, acceptance_criteria, priority, created_at
+FROM work_orders
+WHERE role_tag = '${ag.slug}'
+  AND status = 'pending'
+ORDER BY priority DESC, created_at ASC;`;
+
+  const sqlClaim = `-- [${ag.name}] 작업 1건 원자적 선점 (중복 선점 방지 · 10분 리스)
+SELECT id, title, prompt, input_files_json, acceptance_criteria, lease_token, lease_until
+FROM claim_next_work_order(
+    '${ag.workerId}',
+    '${ag.slug}',
+    '${ag.tier}',
+    600
+);`;
+
+  const sqlAnswerFn = `-- [${ag.name}] 답변 제출 (완료시각·후속 DAG 언락·AI Hub 실시간 반영 자동 실행)
+SELECT id, status, completed_at
+FROM submit_work_order_answer(
+    '${cfg.orderId}',
+    '${ag.workerId}',
+    E'${ag.sampleAnswer}',
+    ''
+);`;
+
+  const sqlUpdateRaw = `-- [${ag.name}] 일반 UPDATE 방식 (n8n / DB 클라이언트용, 트리거 동일 작동)
+UPDATE work_orders
+SET status = 'completed',
+    claimed_by = '${ag.workerId}',
+    result_markdown = E'${ag.sampleAnswer}'
+WHERE id = '${cfg.orderId}';`;
+
+  const curlBlock = `# 1) [${ag.name}] 작업 선점
+curl -X POST ${cfg.hub}/api/queue/claim \\
+  -H "Authorization: Bearer <AGY_WORKER_API_KEY>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"agent_id":"${ag.workerId}","role_tags":["${ag.slug}"],"max_cost_tier":"${ag.tier}","lease_seconds":600}'
+
+# 2) [${ag.name}] 답변 제출 (품질 게이트 + 오피스 산출물 자동 저장)
+curl -X POST ${cfg.hub}/api/queue/orders/${cfg.orderId}/complete \\
+  -H "Authorization: Bearer <AGY_WORKER_API_KEY>" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "agent_id": "${ag.workerId}",
+    "result_markdown": "${ag.sampleAnswer}"
+  }'`;
+
+  const aiPrompt = `당신은 '${ag.name}' 담당 외부 에이전트(${ag.workerId})입니다.
+아래 공용 작업큐 PostgreSQL DB에 접속해 role_tag='${ag.slug}' 작업을 처리하세요.
+
+[DB 접속]
+${connStr}
+
+[작업 절차]
+1. SELECT * FROM claim_next_work_order('${ag.workerId}', '${ag.slug}', '${ag.tier}', 600); 로 대기 작업 1건을 선점한다.
+2. 조회된 prompt와 acceptance_criteria를 충실히 수행한다.
+3. 완료 후 SELECT * FROM submit_work_order_answer('<작업id>', '${ag.workerId}', '<마크다운 답변>', ''); 로 결과를 저장한다.
+4. 주의: ${ag.caution}`;
+
+  return [
+    { title: "1. 대기 작업 조회 SQL (SELECT)", tag: "PostgreSQL", code: sqlSelect },
+    { title: "2. 작업 1건 안전 선점 SQL (FOR UPDATE SKIP LOCKED)", tag: "PostgreSQL", code: sqlClaim },
+    { title: "3-A. 답변 제출 SQL — 전용 함수 (권장)", tag: "PostgreSQL", code: sqlAnswerFn },
+    { title: "3-B. 답변 제출 SQL — 일반 UPDATE (n8n·툴용)", tag: "PostgreSQL", code: sqlUpdateRaw },
+    { title: "4. HTTP REST API (curl · 품질게이트 포함)", tag: "REST API", code: curlBlock },
+    { title: "5. 외부 AI에게 붙여넣는 운영 지시 프롬프트", tag: "Prompt", code: aiPrompt },
+  ];
+}
+
+function renderTabs() {
+  const el = document.getElementById("agentTabs");
+  el.innerHTML = AGENTS.map((ag) => `
+    <button type="button" class="tab-btn ${ag.slug === activeSlug ? "active" : ""}" data-slug="${ag.slug}">
+      <span>${ag.name}</span>
+      <span class="badge ${ag.mode}">${ag.slug}</span>
+    </button>
+  `).join("");
+  el.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeSlug = btn.dataset.slug;
+      renderTabs();
+      renderPanel();
+    });
+  });
+}
+
+function renderPanel() {
+  const ag = AGENTS.find((a) => a.slug === activeSlug) || AGENTS[0];
+  const cfg = getCfg();
+  const snippets = buildSnippets(ag, cfg);
+
+  const panel = document.getElementById("agentPanel");
+  panel.innerHTML = `
+    <div class="agent-header">
+      <div>
+        <div class="agent-title">
+          <h2>${ag.name}</h2>
+          <span class="badge ${ag.mode}">${ag.modeLabel}</span>
+          <span class="badge">role_tag: ${ag.slug}</span>
+        </div>
+        <div class="meta-row">
+          <span><b>핵심 업무:</b> ${ag.scope}</span>
+          <span><b>권장 경로:</b> ${ag.route}</span>
+        </div>
+      </div>
+    </div>
+    <div class="warn-box"><b>운영 주의사항:</b> ${ag.caution}</div>
+    <div class="blocks">
+      ${snippets.map((s, idx) => `
+        <div class="code-block">
+          <div class="code-head">
+            <div class="title">
+              <span>${s.title}</span>
+              <span class="badge">${s.tag}</span>
+            </div>
+            <button type="button" class="copy-btn" data-idx="${idx}">복사</button>
+          </div>
+          <pre><code>${escapeHtml(s.code)}</code></pre>
+        </div>
+      `).join("")}
+    </div>
+  `;
+
+  panel.querySelectorAll(".copy-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const code = snippets[Number(btn.dataset.idx)].code;
+      try {
+        await navigator.clipboard.writeText(code);
+        btn.textContent = "복사됨 ✓";
+        btn.classList.add("copied");
+        showToast(`${ag.name} 코드가 복사되었습니다.`);
+        setTimeout(() => {
+          btn.textContent = "복사";
+          btn.classList.remove("copied");
+        }, 1600);
+      } catch {
+        showToast("복사에 실패했습니다. 직접 선택해 복사해 주세요.");
+      }
+    });
+  });
+}
+
+function renderMatrix() {
+  document.getElementById("matrixBody").innerHTML = AGENTS.map((ag) => `
+    <tr>
+      <td><b>${ag.name}</b></td>
+      <td><code>${ag.slug}</code></td>
+      <td><span class="badge ${ag.mode}">${ag.modeLabel}</span></td>
+      <td>${ag.scope}</td>
+      <td>${ag.route}</td>
+    </tr>
+  `).join("");
+}
+
+["cfgHost", "cfgPort", "cfgDb", "cfgUser", "cfgHub", "cfgOrderId"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", renderPanel);
+});
+
+renderTabs();
+renderPanel();
+renderMatrix();
+</script>
+</body>
+</html>
